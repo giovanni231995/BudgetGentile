@@ -1,6 +1,10 @@
+gspread==6.1.2
+gspread-dataframe==3.3.1
+google-auth==2.34.0
 streamlit==1.38.0
 pandas==2.2.2
 plotly==5.22.0
 numpy==1.26.4
 python-dateutil==2.9.0.post0
 openpyxl==3.1.5
+
