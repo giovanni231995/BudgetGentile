@@ -1,4 +1,4 @@
-# app.py — Budget + Storico + Target con salvataggio su Google Sheets
+# app.py — Login + Menu (Simulatore / Budget / Storico+Target) con Google Sheets
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -15,7 +15,7 @@ st.set_page_config(
     page_title="BudgetGentile",
     page_icon="💶",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="expanded",
 )
 
 BRAND = {
@@ -69,9 +69,6 @@ html, body, [data-testid="stAppViewContainer"] {{
   border-radius:16px;
   padding:.6rem .8rem;
 }}
-.badge {{ display:inline-block; padding:.2rem .6rem; border-radius:999px; font-size:.8rem; }}
-.badge-ok {{ background: rgba(22,163,74,.12); color: {BRAND["ok"]}; border:1px solid rgba(22,163,74,.25); }}
-.badge-over {{ background: rgba(239,68,68,.10); color: {BRAND["danger"]}; border:1px solid rgba(239,68,68,.25); }}
 .app-header {{ display:flex; align-items:center; gap:.6rem; margin:.25rem 0 1rem 0; }}
 .app-title {{ font-weight:700; letter-spacing:.2px; color:{BRAND["text"]}; }}
 @media (max-width: 640px) {{
@@ -100,6 +97,39 @@ def brand_fig(fig):
 
 def ui_height(desktop=520, mobile=360):
     return mobile if st.session_state.get("is_mobile", False) else desktop
+
+def mobile_cols(n: int):
+    if st.session_state.get("is_mobile", False):
+        parent = st.container()
+        return [parent.container() for _ in range(n)]
+    else:
+        return st.columns(n)
+
+# ================== LOGIN ==================
+USERS = {
+    "admin": "password123",
+    "giovanni": "mypass2025",
+}
+if "logged_in" not in st.session_state:
+    st.session_state.logged_in = False
+if "username" not in st.session_state:
+    st.session_state.username = None
+
+def login_view():
+    st.markdown(f'<div class="app-header">{SKULL_PIGGY_SVG}<div class="app-title">🔐 BudgetGentile — Login</div></div>', unsafe_allow_html=True)
+    user = st.text_input("👤 Utente")
+    pwd  = st.text_input("🔑 Password", type="password")
+    col1, col2 = st.columns([1,1])
+    with col1:
+        if st.button("Accedi", use_container_width=True):
+            if user in USERS and USERS[user] == pwd:
+                st.session_state.logged_in = True
+                st.session_state.username = user
+                st.rerun()
+            else:
+                st.error("Credenziali non valide")
+    with col2:
+        st.info("Utenti demo: **admin/password123** o **giovanni/mypass2025**")
 
 # ================== GOOGLE SHEETS CLIENT ==================
 SCOPE = [
@@ -203,7 +233,7 @@ def required_monthly_pmt_for_goal(target_fv: float, pv: float, r_annual: float, 
 
 def monthly_from_row(row):
     amt = float(row["Importo"])
-    return amt if row["Frequenza"].lower().startswith("mens") else amt / 12.0
+    return amt if str(row["Frequenza"]).lower().startswith("mens") else amt / 12.0
 
 def expand_competenza(df_hist: pd.DataFrame) -> pd.DataFrame:
     rows = []
@@ -231,7 +261,6 @@ def ensure_session():
     if "is_mobile" not in st.session_state:
         st.session_state.is_mobile = False
 
-    # Defaults
     if "categories" not in st.session_state:
         st.session_state.categories = [
             "Affitto/Mutuo","Bollette","Spesa alimentare","Trasporti","Auto/Carburante",
@@ -275,316 +304,335 @@ def ensure_session():
         dft = load_df(sh, "Target", dtypes={"Target mensile (€)":"float"})
         if not dft.empty and "Categoria" in dft.columns:
             st.session_state.targets_df = dft[["Categoria","Target mensile (€)"]].copy()
-    except Exception as e:
+    except Exception:
         st.sidebar.warning("⚠️ Google Sheets non configurato (o segreti mancanti).")
 
-ensure_session()
+# ================== PAGINE ==================
+def header():
+    left, right = mobile_cols(2)
+    with left:
+        st.markdown(f'<div class="app-header">{SKULL_PIGGY_SVG}<div class="app-title">BudgetGentile</div></div>', unsafe_allow_html=True)
+    with right:
+        st.caption(f"Connesso come **{st.session_state.username}**")
+        if st.button("🔓 Logout", use_container_width=True):
+            st.session_state.logged_in = False
+            st.session_state.username = None
+            st.rerun()
 
-# ================== SIDEBAR ==================
-st.sidebar.title("Impostazioni")
-st.session_state.is_mobile = st.sidebar.toggle("📱 Modalità Mobile", value=False)
+def budget_page():
+    header()
+    card_start()
+    st.subheader("✏️ Budget ricorrente")
+    c1, c2 = mobile_cols(2)
+    with c1:
+        uploaded = st.file_uploader("Carica Budget (CSV)", type=["csv"], key="bud_csv")
+        if uploaded:
+            try:
+                df_up = pd.read_csv(uploaded)
+                keep = ["Tipo","Categoria","Importo","Frequenza"]
+                if all(k in df_up.columns for k in keep):
+                    st.session_state.budget_df = df_up[keep].copy()
+                    st.success("Budget caricato.")
+                else:
+                    st.error("CSV non valido. Colonne richieste: Tipo, Categoria, Importo, Frequenza.")
+            except Exception as e:
+                st.error(f"Errore CSV: {e}")
+    with c2:
+        csv = st.session_state.budget_df.to_csv(index=False).encode("utf-8")
+        st.download_button("⬇️ Scarica Budget (CSV)", csv, file_name="budget.csv", use_container_width=True)
 
-def mobile_cols(n: int):
-    if st.session_state.get("is_mobile", False):
-        parent = st.container()
-        return [parent.container() for _ in range(n)]
-    else:
-        return st.columns(n)
-
-# ================== HEADER ==================
-left, right = mobile_cols(2)
-with left:
-    st.markdown(f'<div class="app-header">{SKULL_PIGGY_SVG}<div class="app-title">BudgetGentile</div></div>', unsafe_allow_html=True)
-with right:
-    st.caption("Dati persistenti su Google Sheets")
-
-# ================== PAGINA: BUDGET ==================
-card_start()
-st.subheader("✏️ Budget ricorrente")
-c1, c2 = mobile_cols(2)
-with c1:
-    uploaded = st.file_uploader("Carica Budget (CSV)", type=["csv"], key="bud_csv")
-    if uploaded:
-        try:
-            df_up = pd.read_csv(uploaded)
-            keep = ["Tipo","Categoria","Importo","Frequenza"]
-            if all(k in df_up.columns for k in keep):
-                st.session_state.budget_df = df_up[keep].copy()
-                st.success("Budget caricato.")
-            else:
-                st.error("CSV non valido. Colonne richieste: Tipo, Categoria, Importo, Frequenza.")
-        except Exception as e:
-            st.error(f"Errore CSV: {e}")
-with c2:
-    csv = st.session_state.budget_df.to_csv(index=False).encode("utf-8")
-    st.download_button("⬇️ Scarica Budget (CSV)", csv, file_name="budget.csv", use_container_width=True)
-
-edited_budget = st.data_editor(
-    st.session_state.budget_df,
-    num_rows="dynamic",
-    use_container_width=True,
-    height=ui_height(),
-    column_config={
-        "Tipo": st.column_config.SelectboxColumn("Tipo", options=["Entrata","Spesa"]),
-        "Categoria": st.column_config.TextColumn("Categoria"),
-        "Importo": st.column_config.NumberColumn("Importo", min_value=0.0, step=10.0),
-        "Frequenza": st.column_config.SelectboxColumn("Frequenza", options=["Mensile","Annuale"]),
-    }
-)
-st.session_state.budget_df = edited_budget
-
-if st.button("💾 Salva Budget su Cloud", use_container_width=True):
-    try:
-        sh = open_sheet()
-        save_df(sh, "Budget", st.session_state.budget_df)
-        st.success("✅ Budget salvato su Google Sheets.")
-    except Exception as e:
-        st.error(f"Errore salvataggio: {e}")
-
-# KPI & grafici Budget
-dfb = st.session_state.budget_df.copy()
-if not dfb.empty:
-    dfb["Mensilizzato (€)"] = dfb.apply(monthly_from_row, axis=1)
-    entrate_m = dfb.loc[dfb["Tipo"]=="Entrata","Mensilizzato (€)"].sum()
-    spese_m   = dfb.loc[dfb["Tipo"]=="Spesa","Mensilizzato (€)"].sum()
-    cashflow  = entrate_m - spese_m
-else:
-    entrate_m = spese_m = cashflow = 0.0
-
-k1, k2, k3 = mobile_cols(3)
-k1.metric("Entrate mensili", f"€ {entrate_m:,.0f}".replace(",", "."))
-k2.metric("Spese mensili", f"€ {spese_m:,.0f}".replace(",", "."))
-k3.metric("Cash flow mensile (PAC suggerito)", f"€ {cashflow:,.0f}".replace(",", "."))
-card_end()
-
-card_start()
-tabA, tabB = st.tabs(["📊 Entrate/Spese (Bar)", "🍩 Spese per categoria"])
-with tabA:
-    if not dfb.empty:
-        df_plot = dfb.copy()
-        df_plot["Mensilizzato (€)"] = df_plot["Mensilizzato (€)"] * df_plot["Tipo"].map({"Entrata":1,"Spesa":-1})
-        fig_bar = px.bar(df_plot, x="Categoria", y="Mensilizzato (€)", color="Tipo",
-                         color_discrete_sequence=COLOR_ES,
-                         title="Entrate (+) e Spese (−) mensili")
-        st.plotly_chart(brand_fig(fig_bar), use_container_width=True)
-with tabB:
-    df_spese = dfb[dfb["Tipo"]=="Spesa"].groupby("Categoria", as_index=False)["Mensilizzato (€)"].sum()
-    if df_spese.empty:
-        st.info("Aggiungi voci di **Spesa** per vedere il grafico.")
-    else:
-        fig_pie = px.pie(df_spese, names="Categoria", values="Mensilizzato (€)", hole=0.4,
-                         title="Distribuzione spese mensili (budget)",
-                         color_discrete_sequence=px.colors.sequential.Teal)
-        st.plotly_chart(brand_fig(fig_pie), use_container_width=True)
-card_end()
-
-# ================== PAGINA: STORICO ==================
-card_start()
-st.subheader("📜 Storico movimenti (Cassa / Competenza)")
-c1, c2 = mobile_cols(2)
-with c1:
-    upl = st.file_uploader("Carica Storico (CSV)", type=["csv"], key="hist_csv")
-    if upl:
-        try:
-            df_up = pd.read_csv(upl, parse_dates=["Data"])
-            need = ["Data","Tipo","Categoria","Importo","Ripartizione (mesi)","Note"]
-            if "Ripartizione (mesi)" not in df_up.columns:
-                df_up["Ripartizione (mesi)"] = 1
-            if all(n in df_up.columns for n in need):
-                st.session_state.storico_df = df_up[need].copy()
-                st.success("Storico caricato.")
-            else:
-                st.error("CSV non valido: servono Data, Tipo, Categoria, Importo, Ripartizione (mesi), Note.")
-        except Exception as e:
-            st.error(f"Errore CSV: {e}")
-with c2:
-    csv_h = st.session_state.storico_df.to_csv(index=False, date_format="%Y-%m-%d").encode("utf-8")
-    st.download_button("⬇️ Scarica Storico (CSV)", csv_h, file_name="storico.csv", use_container_width=True)
-
-df_edit = st.session_state.storico_df.copy()
-df_edit["Data"] = pd.to_datetime(df_edit["Data"], errors="coerce")
-df_edit["Mensile (€)"] = df_edit["Importo"]
-df_edit["Anno"] = df_edit["Data"].dt.year
-df_edit["Mese"] = df_edit["Data"].dt.month
-col_order = ["Data","Tipo","Categoria","Importo","Ripartizione (mesi)","Mensile (€)","Anno","Mese","Note"]
-df_edit = df_edit[col_order]
-
-edited_hist = st.data_editor(
-    df_edit,
-    num_rows="dynamic",
-    use_container_width=True,
-    height=ui_height(),
-    column_config={
-        "Data": st.column_config.DateColumn("Data"),
-        "Tipo": st.column_config.SelectboxColumn("Tipo", options=["Entrata","Spesa"]),
-        "Categoria": st.column_config.TextColumn("Categoria"),
-        "Importo": st.column_config.NumberColumn("Importo", min_value=0.0, step=10.0),
-        "Ripartizione (mesi)": st.column_config.NumberColumn("Ripartizione (mesi)", min_value=1, step=1),
-        "Mensile (€)": st.column_config.NumberColumn("Mensile (€)", disabled=True),
-        "Anno": st.column_config.NumberColumn("Anno", disabled=True),
-        "Mese": st.column_config.NumberColumn("Mese", disabled=True),
-        "Note": st.column_config.TextColumn("Note"),
-    }
-)
-st.session_state.storico_df = edited_hist[["Data","Tipo","Categoria","Importo","Ripartizione (mesi)","Note"]].copy()
-
-if st.button("💾 Salva Storico su Cloud", use_container_width=True):
-    try:
-        sh = open_sheet()
-        save_df(sh, "Storico", st.session_state.storico_df)
-        st.success("✅ Storico salvato su Google Sheets.")
-    except Exception as e:
-        st.error(f"Errore salvataggio: {e}")
-card_end()
-
-# RIEPILOGHI
-card_start()
-mode = st.radio("Modalità storico", ["Cassa","Competenza"], horizontal=True)
-base = st.session_state.storico_df.copy()
-base["Data"] = pd.to_datetime(base["Data"], errors="coerce")
-base = base.dropna(subset=["Data"])
-
-if mode == "Cassa":
-    dff = base.copy()
-    dff["Anno"] = dff["Data"].dt.year
-    dff["Mese"] = dff["Data"].dt.month
-    dff["Anno-Mese"] = dff["Data"].dt.to_period("M").astype(str)
-    dff["Importo_effettivo"] = dff["Importo"]
-else:
-    dff = expand_competenza(base)
-
-# filtri
-st.markdown("### 🔎 Filtri")
-f1, f2 = mobile_cols(2)
-with f1:
-    anni = sorted(dff["Anno"].dropna().unique().tolist()) if not dff.empty else []
-    idx = len(anni)-1 if anni else 0
-    anno_sel = st.selectbox("Anno", options=["Tutti"]+anni, index=idx+1 if anni else 0)
-with f2:
-    tipi = ["Entrata","Spesa"]
-    tipo_sel = st.multiselect("Tipologia", options=tipi, default=tipi)
-
-dfg = dff.copy()
-if anno_sel != "Tutti": dfg = dfg[dfg["Anno"] == anno_sel]
-if tipo_sel: dfg = dfg[dfg["Tipo"].isin(tipo_sel)]
-
-def agg(x):
-    e = x.loc[x["Tipo"]=="Entrata","Importo_effettivo"].sum()
-    s = x.loc[x["Tipo"]=="Spesa","Importo_effettivo"].sum()
-    return e, s, e-s
-
-E, S, M = agg(dfg)
-m1,m2,m3 = mobile_cols(3)
-m1.metric("Entrate", f"€ {E:,.0f}".replace(",", "."))
-m2.metric("Spese",   f"€ {S:,.0f}".replace(",", "."))
-m3.metric("Margine", f"€ {M:,.0f}".replace(",", "."))
-card_end()
-
-card_start()
-st.subheader(f"📆 Andamento mensile — {mode}")
-monthly = (
-    dfg.groupby(["Anno","Mese","Anno-Mese","Tipo"], as_index=False)["Importo_effettivo"].sum()
-      .pivot_table(index=["Anno","Mese","Anno-Mese"], columns="Tipo", values="Importo_effettivo", fill_value=0)
-      .reset_index()
-      .rename_axis(None, axis=1)
-)
-for col in ["Entrata","Spesa"]:
-    if col not in monthly.columns: monthly[col] = 0.0
-monthly["Margine"] = monthly["Entrata"] - monthly["Spesa"]
-st.dataframe(monthly.sort_values(["Anno","Mese"]), use_container_width=True, height=ui_height())
-
-fig_m = px.line(monthly.sort_values("Anno-Mese"),
-                x="Anno-Mese", y=["Entrata","Spesa","Margine"],
-                markers=True, title=f"Andamento mensile ({mode})",
-                color_discrete_sequence=COLOR_ESM)
-st.plotly_chart(brand_fig(fig_m), use_container_width=True)
-card_end()
-
-# ================== PAGINA: TARGET ==================
-card_start()
-st.subheader("🎯 Target mensile per categoria (Spese)")
-st.session_state.targets_df = st.data_editor(
-    st.session_state.targets_df.sort_values("Categoria"),
-    num_rows="dynamic",
-    use_container_width=True,
-    height=ui_height(),
-    column_config={
-        "Categoria": st.column_config.TextColumn("Categoria"),
-        "Target mensile (€)": st.column_config.NumberColumn("Target mensile (€)", min_value=0.0, step=10.0)
-    }
-)
-if st.button("💾 Salva Target su Cloud", use_container_width=True):
-    try:
-        sh = open_sheet()
-        save_df(sh, "Target", st.session_state.targets_df)
-        st.success("✅ Target salvati su Google Sheets.")
-    except Exception as e:
-        st.error(f"Errore salvataggio: {e}")
-card_end()
-
-# Confronto target vs spese (mese scelto)
-card_start()
-st.subheader("📊 Confronto Target vs Spese (mese selezionato)")
-mesi = sorted(dfg["Anno-Mese"].unique().tolist()) if not dfg.empty else []
-sel = st.selectbox("Seleziona Anno-Mese", options=mesi if mesi else ["—"], index=len(mesi)-1 if mesi else 0)
-if mesi:
-    dmes = dfg[dfg["Anno-Mese"] == sel]
-    sp_cat = (
-        dmes[dmes["Tipo"]=="Spesa"].groupby("Categoria", as_index=False)["Importo_effettivo"].sum()
-        .rename(columns={"Importo_effettivo":"Spesa mese (€)"})
+    edited_budget = st.data_editor(
+        st.session_state.budget_df,
+        num_rows="dynamic",
+        use_container_width=True,
+        height=ui_height(),
+        column_config={
+            "Tipo": st.column_config.SelectboxColumn("Tipo", options=["Entrata","Spesa"]),
+            "Categoria": st.column_config.TextColumn("Categoria"),
+            "Importo": st.column_config.NumberColumn("Importo", min_value=0.0, step=10.0),
+            "Frequenza": st.column_config.SelectboxColumn("Frequenza", options=["Mensile","Annuale"]),
+        }
     )
-    tgt = st.session_state.targets_df.rename(columns={"Target mensile (€)":"Target (€)"})
-    comp = pd.merge(tgt, sp_cat, on="Categoria", how="left").fillna({"Spesa mese (€)":0.0})
-    comp["Scostamento (€)"] = comp["Spesa mese (€)"] - comp["Target (€)"]
-    comp["Esito"] = np.where(comp["Scostamento (€)"]>0, "OVER", "OK")
+    st.session_state.budget_df = edited_budget
 
-    st.dataframe(comp.sort_values("Scostamento (€)", ascending=False),
-                 use_container_width=True, height=ui_height())
+    if st.button("💾 Salva Budget su Cloud", use_container_width=True):
+        try:
+            sh = open_sheet()
+            save_df(sh, "Budget", st.session_state.budget_df)
+            st.success("✅ Budget salvato su Google Sheets.")
+        except Exception as e:
+            st.error(f"Errore salvataggio: {e}")
 
-    fig_c = px.bar(comp, x="Categoria", y=["Spesa mese (€)","Target (€)"],
-                   barmode="group", title=f"Spese vs Target — {sel} ({mode})",
-                   color_discrete_sequence=[BRAND["danger"], BRAND["primary"]])
-    st.plotly_chart(brand_fig(fig_c), use_container_width=True)
+    # KPI & grafici
+    dfb = st.session_state.budget_df.copy()
+    if not dfb.empty:
+        dfb["Mensilizzato (€)"] = dfb.apply(monthly_from_row, axis=1)
+        entrate_m = dfb.loc[dfb["Tipo"]=="Entrata","Mensilizzato (€)"].sum()
+        spese_m   = dfb.loc[dfb["Tipo"]=="Spesa","Mensilizzato (€)"].sum()
+        cashflow  = entrate_m - spese_m
+    else:
+        entrate_m = spese_m = cashflow = 0.0
+
+    k1, k2, k3 = mobile_cols(3)
+    k1.metric("Entrate mensili", f"€ {entrate_m:,.0f}".replace(",", "."))
+    k2.metric("Spese mensili", f"€ {spese_m:,.0f}".replace(",", "."))
+    k3.metric("Cash flow mensile (PAC suggerito)", f"€ {cashflow:,.0f}".replace(",", "."))
+    card_end()
+
+    card_start()
+    tabA, tabB = st.tabs(["📊 Entrate/Spese (Bar)", "🍩 Spese per categoria"])
+    with tabA:
+        if not dfb.empty:
+            df_plot = dfb.copy()
+            df_plot["Mensilizzato (€)"] = df_plot["Mensilizzato (€)"] * df_plot["Tipo"].map({"Entrata":1,"Spesa":-1})
+            fig_bar = px.bar(df_plot, x="Categoria", y="Mensilizzato (€)", color="Tipo",
+                             color_discrete_sequence=COLOR_ES,
+                             title="Entrate (+) e Spese (−) mensili")
+            st.plotly_chart(brand_fig(fig_bar), use_container_width=True)
+    with tabB:
+        df_spese = dfb[dfb["Tipo"]=="Spesa"].groupby("Categoria", as_index=False)["Mensilizzato (€)"].sum()
+        if df_spese.empty:
+            st.info("Aggiungi voci di **Spesa** per vedere il grafico.")
+        else:
+            fig_pie = px.pie(df_spese, names="Categoria", values="Mensilizzato (€)", hole=0.4,
+                             title="Distribuzione spese mensili (budget)",
+                             color_discrete_sequence=px.colors.sequential.Teal)
+            st.plotly_chart(brand_fig(fig_pie), use_container_width=True)
+    card_end()
+
+def storico_target_page():
+    header()
+    # Storico
+    card_start()
+    st.subheader("📜 Storico movimenti (Cassa / Competenza)")
+    c1, c2 = mobile_cols(2)
+    with c1:
+        upl = st.file_uploader("Carica Storico (CSV)", type=["csv"], key="hist_csv")
+        if upl:
+            try:
+                df_up = pd.read_csv(upl, parse_dates=["Data"])
+                need = ["Data","Tipo","Categoria","Importo","Ripartizione (mesi)","Note"]
+                if "Ripartizione (mesi)" not in df_up.columns:
+                    df_up["Ripartizione (mesi)"] = 1
+                if all(n in df_up.columns for n in need):
+                    st.session_state.storico_df = df_up[need].copy()
+                    st.success("Storico caricato.")
+                else:
+                    st.error("CSV non valido: servono Data, Tipo, Categoria, Importo, Ripartizione (mesi), Note.")
+            except Exception as e:
+                st.error(f"Errore CSV: {e}")
+    with c2:
+        csv_h = st.session_state.storico_df.to_csv(index=False, date_format="%Y-%m-%d").encode("utf-8")
+        st.download_button("⬇️ Scarica Storico (CSV)", csv_h, file_name="storico.csv", use_container_width=True)
+
+    df_edit = st.session_state.storico_df.copy()
+    df_edit["Data"] = pd.to_datetime(df_edit["Data"], errors="coerce")
+    df_edit["Mensile (€)"] = df_edit["Importo"]
+    df_edit["Anno"] = df_edit["Data"].dt.year
+    df_edit["Mese"] = df_edit["Data"].dt.month
+    col_order = ["Data","Tipo","Categoria","Importo","Ripartizione (mesi)","Mensile (€)","Anno","Mese","Note"]
+    df_edit = df_edit[col_order]
+
+    edited_hist = st.data_editor(
+        df_edit,
+        num_rows="dynamic",
+        use_container_width=True,
+        height=ui_height(),
+        column_config={
+            "Data": st.column_config.DateColumn("Data"),
+            "Tipo": st.column_config.SelectboxColumn("Tipo", options=["Entrata","Spesa"]),
+            "Categoria": st.column_config.TextColumn("Categoria"),
+            "Importo": st.column_config.NumberColumn("Importo", min_value=0.0, step=10.0),
+            "Ripartizione (mesi)": st.column_config.NumberColumn("Ripartizione (mesi)", min_value=1, step=1),
+            "Mensile (€)": st.column_config.NumberColumn("Mensile (€)", disabled=True),
+            "Anno": st.column_config.NumberColumn("Anno", disabled=True),
+            "Mese": st.column_config.NumberColumn("Mese", disabled=True),
+            "Note": st.column_config.TextColumn("Note"),
+        }
+    )
+    st.session_state.storico_df = edited_hist[["Data","Tipo","Categoria","Importo","Ripartizione (mesi)","Note"]].copy()
+
+    if st.button("💾 Salva Storico su Cloud", use_container_width=True):
+        try:
+            sh = open_sheet()
+            save_df(sh, "Storico", st.session_state.storico_df)
+            st.success("✅ Storico salvato su Google Sheets.")
+        except Exception as e:
+            st.error(f"Errore salvataggio: {e}")
+    card_end()
+
+    # RIEPILOGHI + Target
+    card_start()
+    mode = st.radio("Modalità storico", ["Cassa","Competenza"], horizontal=True)
+    base = st.session_state.storico_df.copy()
+    base["Data"] = pd.to_datetime(base["Data"], errors="coerce")
+    base = base.dropna(subset=["Data"])
+
+    if mode == "Cassa":
+        dff = base.copy()
+        dff["Anno"] = dff["Data"].dt.year
+        dff["Mese"] = dff["Data"].dt.month
+        dff["Anno-Mese"] = dff["Data"].dt.to_period("M").astype(str)
+        dff["Importo_effettivo"] = dff["Importo"]
+    else:
+        dff = expand_competenza(base)
+
+    # filtri
+    st.markdown("### 🔎 Filtri")
+    f1, f2 = mobile_cols(2)
+    with f1:
+        anni = sorted(dff["Anno"].dropna().unique().tolist()) if not dff.empty else []
+        idx = len(anni)-1 if anni else 0
+        anno_sel = st.selectbox("Anno", options=["Tutti"]+anni, index=idx+1 if anni else 0)
+    with f2:
+        tipi = ["Entrata","Spesa"]
+        tipo_sel = st.multiselect("Tipologia", options=tipi, default=tipi)
+
+    dfg = dff.copy()
+    if anno_sel != "Tutti": dfg = dfg[dfg["Anno"] == anno_sel]
+    if tipo_sel: dfg = dfg[dfg["Tipo"].isin(tipo_sel)]
+
+    def agg(x):
+        e = x.loc[x["Tipo"]=="Entrata","Importo_effettivo"].sum()
+        s = x.loc[x["Tipo"]=="Spesa","Importo_effettivo"].sum()
+        return e, s, e-s
+
+    E, S, M = agg(dfg)
+    m1,m2,m3 = mobile_cols(3)
+    m1.metric("Entrate", f"€ {E:,.0f}".replace(",", "."))
+    m2.metric("Spese",   f"€ {S:,.0f}".replace(",", "."))
+    m3.metric("Margine", f"€ {M:,.0f}".replace(",", "."))
+    card_end()
+
+    card_start()
+    st.subheader(f"📆 Andamento mensile — {mode}")
+    monthly = (
+        dfg.groupby(["Anno","Mese","Anno-Mese","Tipo"], as_index=False)["Importo_effettivo"].sum()
+          .pivot_table(index=["Anno","Mese","Anno-Mese"], columns="Tipo", values="Importo_effettivo", fill_value=0)
+          .reset_index()
+          .rename_axis(None, axis=1)
+    )
+    for col in ["Entrata","Spesa"]:
+        if col not in monthly.columns: monthly[col] = 0.0
+    monthly["Margine"] = monthly["Entrata"] - monthly["Spesa"]
+    st.dataframe(monthly.sort_values(["Anno","Mese"]), use_container_width=True, height=ui_height())
+
+    fig_m = px.line(monthly.sort_values("Anno-Mese"),
+                    x="Anno-Mese", y=["Entrata","Spesa","Margine"],
+                    markers=True, title=f"Andamento mensile ({mode})",
+                    color_discrete_sequence=COLOR_ESM)
+    st.plotly_chart(brand_fig(fig_m), use_container_width=True)
+    card_end()
+
+    # Target
+    card_start()
+    st.subheader("🎯 Target mensile per categoria (Spese)")
+    st.session_state.targets_df = st.data_editor(
+        st.session_state.targets_df.sort_values("Categoria"),
+        num_rows="dynamic",
+        use_container_width=True,
+        height=ui_height(),
+        column_config={
+            "Categoria": st.column_config.TextColumn("Categoria"),
+            "Target mensile (€)": st.column_config.NumberColumn("Target mensile (€)", min_value=0.0, step=10.0)
+        }
+    )
+    if st.button("💾 Salva Target su Cloud", use_container_width=True):
+        try:
+            sh = open_sheet()
+            save_df(sh, "Target", st.session_state.targets_df)
+            st.success("✅ Target salvati su Google Sheets.")
+        except Exception as e:
+            st.error(f"Errore salvataggio: {e}")
+    card_end()
+
+    # Confronto mese
+    card_start()
+    st.subheader("📊 Confronto Target vs Spese (mese selezionato)")
+    mesi = sorted(dfg["Anno-Mese"].unique().tolist()) if not dfg.empty else []
+    sel = st.selectbox("Seleziona Anno-Mese", options=mesi if mesi else ["—"], index=len(mesi)-1 if mesi else 0)
+    if mesi:
+        dmes = dfg[dfg["Anno-Mese"] == sel]
+        sp_cat = (
+            dmes[dmes["Tipo"]=="Spesa"].groupby("Categoria", as_index=False)["Importo_effettivo"].sum()
+            .rename(columns={"Importo_effettivo":"Spesa mese (€)"})
+        )
+        tgt = st.session_state.targets_df.rename(columns={"Target mensile (€)":"Target (€)"})
+        comp = pd.merge(tgt, sp_cat, on="Categoria", how="left").fillna({"Spesa mese (€)":0.0})
+        comp["Scostamento (€)"] = comp["Spesa mese (€)"] - comp["Target (€)"]
+        comp["Esito"] = np.where(comp["Scostamento (€)"]>0, "OVER", "OK")
+
+        st.dataframe(comp.sort_values("Scostamento (€)", ascending=False),
+                     use_container_width=True, height=ui_height())
+
+        fig_c = px.bar(comp, x="Categoria", y=["Spesa mese (€)","Target (€)"],
+                       barmode="group", title=f"Spese vs Target — {sel} ({mode})",
+                       color_discrete_sequence=[BRAND["danger"], BRAND["primary"]])
+        st.plotly_chart(brand_fig(fig_c), use_container_width=True)
+    else:
+        st.info("Nessun mese disponibile nei filtri correnti.")
+    card_end()
+
+def simulator_page():
+    header()
+    # Budget per default PAC
+    dfb = st.session_state.budget_df.copy()
+    dfb["Mensilizzato (€)"] = dfb.apply(monthly_from_row, axis=1)
+    pac_default = max(dfb.loc[dfb["Tipo"]=="Entrata","Mensilizzato (€)"].sum()
+                      - dfb.loc[dfb["Tipo"]=="Spesa","Mensilizzato (€)"].sum(), 0)
+
+    card_start()
+    st.subheader("💶 Simulatore: obiettivo capitale")
+    c1,c2,c3,c4,c5,c6 = mobile_cols(6)
+    with c1: pv   = st.number_input("Capitale iniziale (€)", min_value=0, value=115_000, step=1_000)
+    with c2: pmt  = st.number_input("PAC mensile (€)", min_value=0, value=int(pac_default), step=100)
+    with c3: rann = st.slider("Rendimento annuo (%)", 0.0, 20.0, 10.0, 0.5)/100
+    with c4: yrs  = st.slider("Durata (anni)", 1, 40, 20, 1)
+    with c5: infl = st.slider("Inflazione (%)", 0.0, 5.0, 2.0, 0.1)/100
+    with c6: tax  = st.slider("Tasse plusvalenza (%)", 0.0, 30.0, 26.0, 1.0)/100
+
+    df_sim, anno_1m = simulate_growth(pv, pmt, rann, yrs, infl, tax)
+    val_finale_lordo = df_sim.loc[df_sim["Anno"]==yrs, "Valore lordo (€)"].iloc[0]
+    val_finale_netto = df_sim.loc[df_sim["Anno"]==yrs, "Valore netto (€)"].iloc[0]
+    val_reale_netto  = df_sim.loc[df_sim["Anno"]==yrs, "Valore reale netto (€)"].iloc[0]
+    capitale_totale  = pv + pmt*yrs*12
+
+    m1,m2,m3,m4 = mobile_cols(4)
+    m1.metric("Lordo finale", f"€ {val_finale_lordo:,.0f}".replace(",", "."))
+    m2.metric("Netto finale", f"€ {val_finale_netto:,.0f}".replace(",", "."))
+    m3.metric("Netto reale (oggi)", f"€ {val_reale_netto:,.0f}".replace(",", "."))
+    m4.metric("Capitale versato", f"€ {capitale_totale:,.0f}".replace(",", "."))
+    if anno_1m is not None:
+        st.success(f"🎉 1.000.000 € al **{anno_1m}° anno** (lordo).")
+    else:
+        st.info("Non raggiungi 1M nel periodo selezionato (lordo).")
+
+    fig = px.line(df_sim, x="Anno",
+                  y=["Valore lordo (€)","Valore netto (€)","Valore reale netto (€)"],
+                  title="Crescita del capitale",
+                  color_discrete_sequence=[BRAND["primary"], "#0ea5a6", "#64748b"])
+    fig.add_hline(y=1_000_000, line_dash="dot", annotation_text="1M", annotation_position="top left")
+    st.plotly_chart(brand_fig(fig), use_container_width=True)
+    card_end()
+
+# ================== ENTRYPOINT ==================
+if not st.session_state.logged_in:
+    login_view()
 else:
-    st.info("Nessun mese disponibile nei filtri correnti.")
-card_end()
+    # init data
+    ensure_session()
 
-# ================== PAGINA: SIMULATORE (compatta) ==================
-card_start()
-st.subheader("💶 Simulatore: obiettivo capitale")
-c1,c2,c3,c4,c5,c6 = mobile_cols(6)
-with c1: pv   = st.number_input("Capitale iniziale (€)", min_value=0, value=115_000, step=1_000)
-with c2: pmt  = st.number_input("PAC mensile (€)", min_value=0, value=int(max((dfb["Mensilizzato (€)"][(dfb["Tipo"]=="Entrata")].sum() - dfb["Mensilizzato (€)"][(dfb["Tipo"]=="Spesa")].sum()),0)), step=100)
-with c3: rann = st.slider("Rendimento annuo (%)", 0.0, 20.0, 10.0, 0.5)/100
-with c4: yrs  = st.slider("Durata (anni)", 1, 40, 20, 1)
-with c5: infl = st.slider("Inflazione (%)", 0.0, 5.0, 2.0, 0.1)/100
-with c6: tax  = st.slider("Tasse plusvalenza (%)", 0.0, 30.0, 26.0, 1.0)/100
+    # Sidebar menu
+    st.sidebar.title("Menu")
+    st.session_state.is_mobile = st.sidebar.toggle("📱 Mobile UI", value=False)
+    page = st.sidebar.radio("Seleziona sezione", ["📈 Simulatore", "🧾 Budget", "📜 Storico + Target"])
 
-df_sim, anno_1m = simulate_growth(pv, pmt, rann, yrs, infl, tax)
-val_finale_lordo = df_sim.loc[df_sim["Anno"]==yrs, "Valore lordo (€)"].iloc[0]
-val_finale_netto = df_sim.loc[df_sim["Anno"]==yrs, "Valore netto (€)"].iloc[0]
-val_reale_netto  = df_sim.loc[df_sim["Anno"]==yrs, "Valore reale netto (€)"].iloc[0]
-capitale_totale  = pv + pmt*yrs*12
-
-m1,m2,m3,m4 = mobile_cols(4)
-m1.metric("Lordo finale", f"€ {val_finale_lordo:,.0f}".replace(",", "."))
-m2.metric("Netto finale", f"€ {val_finale_netto:,.0f}".replace(",", "."))
-m3.metric("Netto reale (oggi)", f"€ {val_reale_netto:,.0f}".replace(",", "."))
-m4.metric("Capitale versato", f"€ {capitale_totale:,.0f}".replace(",", "."))
-if anno_1m is not None:
-    st.success(f"🎉 1.000.000 € al **{anno_1m}° anno** (lordo).")
-else:
-    st.info("Non raggiungi 1M nel periodo selezionato (lordo).")
-
-fig = px.line(df_sim, x="Anno",
-              y=["Valore lordo (€)","Valore netto (€)","Valore reale netto (€)"],
-              title="Crescita del capitale",
-              color_discrete_sequence=[BRAND["primary"], "#0ea5a6", "#64748b"])
-fig.add_hline(y=1_000_000, line_dash="dot", annotation_text="1M", annotation_position="top left")
-st.plotly_chart(brand_fig(fig), use_container_width=True)
-card_end()
-
-st.caption("✅ Dati salvati su Google Sheets. Modifica e premi i bottoni '💾 Salva ... su Cloud'.")
+    if page == "📈 Simulatore":
+        simulator_page()
+    elif page == "🧾 Budget":
+        budget_page()
+    else:
+        storico_target_page()
 
 
 
